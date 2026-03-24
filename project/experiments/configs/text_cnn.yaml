@@ -6,7 +6,7 @@ model:
   num_filters: 100    # Number of filters per size
   filter_sizes: [2, 3, 4]  # N-gram sizes (bigrams, trigrams, 4-grams)
   dropout: 0.5        # Dropout rate after convolution
-  num_classes: 8      # Intent classification (8 classes)
+  num_classes: 10     # Intent classification (10 CLINC150 subset intents)
 
 training:
   batch_size: 32

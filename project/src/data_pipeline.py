@@ -1,6 +1,7 @@
 """
 Data Pipeline
 Handles loading, preprocessing, and splitting datasets
+Uses CLINC150 dataset - optimized for intent classification
 """
 
 import os
@@ -16,20 +17,26 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# CLINC150 subset - 10 representative intents for chatbot/support
+CLINC150_SUBSET_INTENTS = [
+    "borrow_money",
+    "cancel_subscription",
+    "report_fraud",
+    "account_blocked",
+    "shopping_assistance",
+    "what_is_butts",
+    "airline_baggage_policy",
+    "international_visa",
+    "restaurant_reservation",
+    "schedule_maintenance"
+]
+
 
 class Dataset:
-    """Customer Support Intent Classification Dataset"""
+    """Intent Classification Dataset (uses CLINC150)"""
     
-    INTENTS = [
-        "greeting",
-        "order_status",
-        "refund_request",
-        "complaint",
-        "product_inquiry",
-        "cancel_order",
-        "shipping_issue",
-        "account_issue"
-    ]
+    # Use CLINC150 subset for better real-world performance
+    INTENTS = CLINC150_SUBSET_INTENTS
     
     def __init__(self, data_dir: str = "data/processed"):
         self.data_dir = Path(data_dir)
@@ -107,12 +114,51 @@ class Dataset:
         return pd.DataFrame(samples)
     
     @staticmethod
-    def download_banking77():
-        """Download Banking77 dataset"""
-        # For demo purpose, we'll use our sample dataset
-        # In production, download from: https://github.com/PolyAI-LDK/task-specific-datasets
-        logger.info("Using sample dataset (Banking77 simulation)")
-        return Dataset.create_sample_dataset()
+    def download_clinc150():
+        """Download CLINC150 dataset from Hugging Face"""
+        try:
+            from datasets import load_dataset
+            
+            logger.info("Downloading CLINC150 dataset from Hugging Face...")
+            
+            # Load CLINC150 dataset
+            dataset = load_dataset("clinc_oos", "plus")
+            
+            # Extract train set and convert to DataFrame
+            df_list = []
+            
+            for split_name in ["train", "validation", "test"]:
+                if split_name in dataset:
+                    split = dataset[split_name]
+                    
+                    for sample in split:
+                        intent_id = sample["intent"]
+                        intent_name = split.features["intent"].int2str(intent_id)
+                        
+                        df_list.append({
+                            "text": sample["text"],
+                            "intent": intent_name,
+                            "split": split_name
+                        })
+            
+            df = pd.DataFrame(df_list)
+            
+            # Filter to subset of intents for better performance
+            df = df[df["intent"].isin(CLINC150_SUBSET_INTENTS)].reset_index(drop=True)
+            
+            logger.info(f"Downloaded {len(df)} samples from {len(df['intent'].unique())} intent classes")
+            logger.info(f"Sample intents: {df['intent'].unique()[:5].tolist()}")
+            
+            return df
+            
+        except ImportError:
+            logger.warning("datasets library not found. Install with: pip install datasets")
+            logger.info("Falling back to sample dataset...")
+            return Dataset.create_sample_dataset()
+        except Exception as e:
+            logger.warning(f"Failed to download CLINC150: {e}")
+            logger.info("Falling back to sample dataset...")
+            return Dataset.create_sample_dataset()
     
     def load_data(self) -> pd.DataFrame:
         """Load or create dataset"""
@@ -122,11 +168,12 @@ class Dataset:
             logger.info(f"Loading from {processed_file}")
             return pd.read_csv(processed_file)
         
-        logger.info("Creating sample dataset...")
-        df = self.download_banking77()
+        logger.info("Downloading CLINC150 dataset...")
+        df = self.download_clinc150()
         
         # Save for future use
         df.to_csv(processed_file, index=False)
+        logger.info(f"Saved dataset to {processed_file}")
         return df
     
     def preprocess(self, text: str) -> str:
@@ -149,18 +196,40 @@ class Dataset:
                    test_ratio: float = 0.15,
                    seed: int = 42) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         """Split data into train/val/test"""
-        np.random.seed(seed)
         
-        # Shuffle
-        df = df.sample(frac=1, random_state=seed).reset_index(drop=True)
-        
-        n = len(df)
-        train_idx = int(n * train_ratio)
-        val_idx = int(n * (train_ratio + val_ratio))
-        
-        train = df.iloc[:train_idx]
-        val = df.iloc[train_idx:val_idx]
-        test = df.iloc[val_idx:]
+        # Check if dataset has pre-existing splits (from CLINC150)
+        if "split" in df.columns:
+            logger.info("Using pre-existing dataset splits from CLINC150...")
+            train = df[df["split"] == "train"].drop("split", axis=1).reset_index(drop=True)
+            val = df[df["split"] == "validation"].drop("split", axis=1).reset_index(drop=True)
+            test = df[df["split"] == "test"].drop("split", axis=1).reset_index(drop=True)
+            
+            # If any split is empty, fall back to random split
+            if len(train) == 0 or len(val) == 0 or len(test) == 0:
+                logger.warning("Some splits are empty, using random split instead...")
+                df = df.drop("split", axis=1)
+                df = df.sample(frac=1, random_state=seed).reset_index(drop=True)
+                n = len(df)
+                train_idx = int(n * train_ratio)
+                val_idx = int(n * (train_ratio + val_ratio))
+                
+                train = df.iloc[:train_idx]
+                val = df.iloc[train_idx:val_idx]
+                test = df.iloc[val_idx:]
+        else:
+            logger.info("Using random split...")
+            np.random.seed(seed)
+            
+            # Shuffle
+            df = df.sample(frac=1, random_state=seed).reset_index(drop=True)
+            
+            n = len(df)
+            train_idx = int(n * train_ratio)
+            val_idx = int(n * (train_ratio + val_ratio))
+            
+            train = df.iloc[:train_idx]
+            val = df.iloc[train_idx:val_idx]
+            test = df.iloc[val_idx:]
         
         logger.info(f"Train: {len(train)}, Val: {len(val)}, Test: {len(test)}")
         

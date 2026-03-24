@@ -22,10 +22,44 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def load_config(config_path: str) -> dict:
+def load_config(config_path: str, config_type: str = "text_cnn") -> dict:
     """Load configuration from YAML file"""
     with open(config_path, "r") as f:
-        config = yaml.safe_load(f)
+        raw_config = yaml.safe_load(f)
+    
+    if config_type == "text_cnn":
+        # Flatten nested config for Text-CNN
+        config = {
+            # Model config
+            "embedding_dim": raw_config["model"]["embedding_dim"],
+            "num_filters": raw_config["model"]["num_filters"],
+            "filter_sizes": raw_config["model"]["filter_sizes"],
+            "dropout_rate": raw_config["model"]["dropout"],
+            "num_classes": raw_config["model"]["num_classes"],
+            
+            # Training config
+            "batch_size": raw_config["training"]["batch_size"],
+            "learning_rate": raw_config["training"]["learning_rate"],
+            "epochs": raw_config["training"]["epochs"],
+            "early_stopping_patience": raw_config["training"]["early_stopping_patience"],
+            "weight_decay": raw_config["training"]["weight_decay"],
+            
+            # Data config
+            "max_seq_length": raw_config["data"]["max_seq_length"],
+            "vocab_size": raw_config["data"]["vocab_size"],
+        }
+    else:  # RL config
+        config = {
+            "num_states": raw_config["agent"]["num_states"],
+            "num_actions": raw_config["agent"]["num_actions"],
+            "learning_rate": raw_config["learning"]["learning_rate"],
+            "discount_factor": raw_config["learning"]["discount_factor"],
+            "exploration_rate": raw_config["learning"]["exploration_rate"],
+            "exploration_decay": raw_config["learning"]["exploration_decay"],
+            "min_exploration_rate": raw_config["learning"]["min_exploration_rate"],
+            "episodes": raw_config.get("training", {}).get("num_episodes", 500),
+        }
+    
     return config
 
 
@@ -67,7 +101,7 @@ def train_text_cnn(config: dict, train_df, val_df, test_df, vectorizer):
     model = TextCNN(
         vocab_size=vectorizer.vocab_size,
         embedding_dim=config["embedding_dim"],
-        num_classes=8,
+        num_classes=config["num_classes"],
         num_filters=config["num_filters"],
         filter_sizes=config["filter_sizes"],
         dropout_rate=config["dropout_rate"]
@@ -81,17 +115,17 @@ def train_text_cnn(config: dict, train_df, val_df, test_df, vectorizer):
     
     # Training loop
     best_val_acc = 0
-    patience = config.get("patience", 5)
+    patience = config.get("early_stopping_patience", 5)
     patience_counter = 0
     
-    for epoch in range(config["num_epochs"]):
+    for epoch in range(config["epochs"]):
         # Train
         train_loss = TrainingUtils.train_epoch(model, train_loader, criterion, optimizer, device)
         
         # Validate
         val_loss, val_acc, _, _ = TrainingUtils.evaluate(model, val_loader, criterion, device)
         
-        logger.info(f"Epoch {epoch+1}/{config['num_epochs']} | "
+        logger.info(f"Epoch {epoch+1}/{config['epochs']} | "
                    f"Train Loss: {train_loss:.4f} | "
                    f"Val Loss: {val_loss:.4f} | "
                    f"Val Acc: {val_acc:.4f}")
@@ -180,11 +214,20 @@ def train_rl_agent(config: dict) -> QLearningAgent:
     weights_dir.mkdir(exist_ok=True)
     agent.save(weights_dir / "q_learning_agent.json")
     
-    # Save history
+    # Save history (convert numpy types to native Python types)
     results_dir = Path("experiments/results")
     results_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Convert numpy types to native Python types
+    history_serializable = {}
+    for key, value in history.items():
+        if isinstance(value, list):
+            history_serializable[key] = [float(x) if hasattr(x, 'item') else x for x in value]
+        else:
+            history_serializable[key] = float(value) if hasattr(value, 'item') else value
+    
     with open(results_dir / "rl_training_history.json", "w") as f:
-        json.dump(history, f, indent=2)
+        json.dump(history_serializable, f, indent=2)
     
     return agent
 
@@ -216,7 +259,7 @@ def main():
     
     # Train RL agent
     logger.info("Training RL Agent...")
-    rl_config = load_config("experiments/configs/rl_agent.yaml")
+    rl_config = load_config("experiments/configs/rl_agent.yaml", config_type="rl")
     rl_agent = train_rl_agent(rl_config)
     
     logger.info("=" * 50)

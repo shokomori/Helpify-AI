@@ -243,7 +243,7 @@ class QLearningAgent:
             "exploration_rate": float(self.exploration_rate),
             "learning_rate": float(self.learning_rate),
             "discount_factor": float(self.discount_factor),
-            "episode_rewards": self.episode_rewards[-1000:]  # Keep last 1000
+            "episode_rewards": [float(x) for x in self.episode_rewards[-1000:]]  # Convert numpy types
         }
         
         with open(filepath, "w") as f:

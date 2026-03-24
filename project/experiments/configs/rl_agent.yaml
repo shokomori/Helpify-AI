@@ -4,7 +4,7 @@ agent:
   algorithm: "Tabular Q-Learning with epsilon-greedy exploration"
   
   # State and action spaces
-  num_states: 8  # 8 intent classes
+  num_states: 10  # 10 CLINC150 subset intents
   num_actions: 6  # 6 response actions
   
   actions:
